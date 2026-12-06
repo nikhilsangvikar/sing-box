@@ -117,6 +117,22 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.NetNs != "" && !C.IsLinux {
 		return nil, E.New("`netns` is only supported on Linux")
 	}
+	// An inherited descriptor of an interface that another process opened and configured,
+	// such as one handed over by an Android VPN app: sing-box only reads and writes it.
+	if options.FileDescriptor != 0 {
+		if !C.IsLinux {
+			return nil, E.New("`file_descriptor` is only supported on Linux")
+		}
+		if options.FileDescriptor < 0 {
+			return nil, E.New("invalid `file_descriptor`: ", options.FileDescriptor)
+		}
+		if usePlatformInterface {
+			return nil, E.New("`file_descriptor` cannot be used with a platform interface")
+		}
+		if options.AutoRoute || options.AutoRedirect || options.NetNs != "" {
+			return nil, E.New("`file_descriptor` cannot be used with `auto_route`, `auto_redirect` or `netns`: the interface is configured by whoever opened it")
+		}
+	}
 	tunMTU := options.MTU
 	if tunMTU == 0 {
 		if platformInterface != nil && platformInterface.UnderNetworkExtension() {
@@ -130,7 +146,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		}
 	}
 	var enableGSO bool
-	if C.IsLinux && !usePlatformInterface {
+	// GSO needs offload flags set when the interface is created, which an inherited descriptor's
+	// creator decides, as with a platform interface.
+	if C.IsLinux && !usePlatformInterface && options.FileDescriptor == 0 {
 		switch stack {
 		case "", "go", "gvisor":
 			enableGSO = tunMTU < 49152
@@ -139,6 +157,9 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.MultiQueue {
 		if !C.IsLinux || usePlatformInterface {
 			return nil, E.New("`multi_queue` is only supported on Linux")
+		}
+		if options.FileDescriptor != 0 {
+			return nil, E.New("`multi_queue` cannot be used with `file_descriptor`: queues are added when the interface is created")
 		}
 		switch options.Stack {
 		case "", "go":
@@ -209,6 +230,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		logger:         logger,
 		tunOptions: tun.Options{
 			Name:                                  options.InterfaceName,
+			FileDescriptor:                        options.FileDescriptor,
 			NetNs:                                 options.NetNs,
 			MTU:                                   tunMTU,
 			GSO:                                   enableGSO,
@@ -340,7 +362,8 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			t.dnsHijackAddress = append(inet4DNSAddress, inet6DNSAddress...)
 		}
 	case adapter.StartStateStart:
-		if !t.usePlatformInterface &&
+		// As in NewInbound, GSO cannot be enabled on an inherited file descriptor.
+		if !t.usePlatformInterface && t.tunOptions.FileDescriptor == 0 &&
 			((C.IsLinux && !t.tunOptions.GSO) || (C.IsDarwin && !t.tunOptions.EXP_MultiPendingPackets)) {
 			outboundManager := service.FromContext[adapter.OutboundManager](t.ctx)
 			endpointManager := service.FromContext[adapter.EndpointManager](t.ctx)
@@ -478,7 +501,17 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		if t.usePlatformInterface {
 			tunInterface, err = t.platformInterface.OpenInterface(&tunOptions, t.platformOptions)
 		} else {
+			if tunOptions.FileDescriptor != 0 {
+				tunOptions.FileDescriptor, err = dupFileDescriptor(tunOptions.FileDescriptor)
+				if err != nil {
+					monitor.Finish()
+					return E.Cause(err, "duplicate `file_descriptor`")
+				}
+			}
 			tunInterface, err = tun.New(tunOptions)
+			if err != nil && tunOptions.FileDescriptor != 0 {
+				closeFileDescriptor(tunOptions.FileDescriptor)
+			}
 		}
 		monitor.Finish()
 		t.tunOptions.Name = tunOptions.Name

@@ -5,6 +5,7 @@ icon: material/new-box
 !!! quote "Changes in sing-box 1.15.0"
 
     :material-plus: [multi_queue](#multi_queue)  
+    :material-plus: [file_descriptor](#file_descriptor)  
     :material-delete-clock: [stack](#stack)
 
 !!! quote "Changes in sing-box 1.14.0"
@@ -79,6 +80,7 @@ icon: material/new-box
   "type": "tun",
   "tag": "tun-in",
   "interface_name": "tun0",
+  "file_descriptor": 0,
   "address": [
     "172.18.0.1/30",
     "fdfe:dcba:9876::1/126"
@@ -206,6 +208,23 @@ icon: material/new-box
 #### interface_name
 
 Virtual device name, automatically selected if empty.
+
+#### file_descriptor
+
+!!! question "Since sing-box 1.15.0"
+
+!!! quote ""
+
+    Only supported on Linux.
+
+Use an existing tun interface through this inherited file descriptor instead of creating one,
+for example one handed over by an Android VPN app.
+
+The interface is configured by whoever opened it, so `auto_route`, `auto_redirect`, `netns` and
+`multi_queue` cannot be used, and `mtu` should be set to the MTU of the interface.
+
+sing-box uses a duplicate of the descriptor and never closes the inherited one, so a reload
+keeps the interface.
 
 #### netns
 
