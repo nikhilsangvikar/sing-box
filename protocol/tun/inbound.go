@@ -513,7 +513,9 @@ func (t *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		scope.Add(tunInterface.Close)
 		if t.tunOptions.FileDescriptor != 0 {
-			t.networkManager.InterfaceMonitor().RegisterMyInterface(t.tunOptions.Name)
+			if interfaceMonitor := t.networkManager.InterfaceMonitor(); interfaceMonitor != nil {
+				interfaceMonitor.RegisterMyInterface(t.tunOptions.Name)
+			}
 		}
 		t.logger.Trace("creating stack")
 		t.tunIf = tunInterface
